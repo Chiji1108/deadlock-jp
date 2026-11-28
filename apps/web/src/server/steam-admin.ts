@@ -251,7 +251,11 @@ export async function steamAdminAction(
           }
         }),
       ),
-      note: `配信画面から読み取った${seen.length}試合のうち、${matches.size}試合がDeadlock APIに取り込み済みです。候補を出すには2試合以上が必要です。`,
+      note:
+        `配信画面から読み取った${seen.length}試合のうち、${matches.size}試合がDeadlock APIに取り込み済みです。` +
+        (repeated.length
+          ? ''
+          : '2試合以上に出ているアカウントがまだありません。'),
     }
   }
   const id = parseSteamInput(value)
