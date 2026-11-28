@@ -106,8 +106,39 @@ function RootDocument({ children }: { children: React.ReactNode }) {
               href="https://jimaku.deadlock.jp/"
               target="_blank"
               rel="noopener"
-              className="font-medium text-foreground underline underline-offset-4"
+              className="inline-flex items-center gap-1 align-bottom font-medium text-foreground underline underline-offset-4"
             >
+              {/* デドロ字幕のアイコン（暗い四角に字幕の 2 行）。字幕のサイトの favicon.svg と同じ形 */}
+              <svg
+                viewBox="32 32 448 448"
+                aria-hidden="true"
+                className="size-4"
+              >
+                <rect
+                  x="32"
+                  y="32"
+                  width="448"
+                  height="448"
+                  rx="100"
+                  fill="#1c1f26"
+                />
+                <rect
+                  x="100"
+                  y="310"
+                  width="312"
+                  height="40"
+                  rx="12"
+                  fill="#ffd34d"
+                />
+                <rect
+                  x="140"
+                  y="370"
+                  width="232"
+                  height="30"
+                  rx="15"
+                  fill="#ffffff"
+                />
+              </svg>
               デドロ字幕
             </a>{' '}
             を公開しています。
