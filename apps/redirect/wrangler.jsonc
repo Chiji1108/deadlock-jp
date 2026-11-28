@@ -3,5 +3,5 @@
 	"name": "deadlock-jp-redirect",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-09-16",
-	"routes": [{ "pattern": "deadlock.jp", "custom_domain": true }]
+	"routes": [{ "pattern": "streamers.deadlock.jp", "custom_domain": true }]
 }
