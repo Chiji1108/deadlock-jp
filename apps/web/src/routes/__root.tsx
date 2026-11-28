@@ -100,6 +100,18 @@ function RootDocument({ children }: { children: React.ReactNode }) {
             </nav>
           </header>
           <Separator />
+          <p className="mx-auto max-w-6xl px-4 pt-3 text-xs text-muted-foreground sm:px-6">
+            配信に日本語字幕と英訳を出せるアプリ{' '}
+            <a
+              href="https://jimaku.deadlock.jp/"
+              target="_blank"
+              rel="noopener"
+              className="font-medium text-foreground underline underline-offset-4"
+            >
+              デドロ字幕
+            </a>{' '}
+            を公開しています。
+          </p>
           <main
             id="main"
             className="mx-auto flex min-h-[calc(100svh-140px)] max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6"

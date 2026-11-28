@@ -1,7 +1,7 @@
 import createClient from 'openapi-fetch';
 import type { paths } from './api';
 
-export const USER_AGENT = 'deadlock-jp (+https://streamers.deadlock.jp)';
+export const USER_AGENT = 'deadlock-jp (+https://deadlock.jp)';
 
 /** Shared requests; callers retain their own error and retry policies. */
 export function createDeadlockApi(apiKey?: string, request: typeof fetch = fetch, timeoutMs = 10_000) {

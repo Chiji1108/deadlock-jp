@@ -1,10 +1,12 @@
 /**
- * deadlock.jp を、デドロ字幕（https://jimaku.deadlock.jp/）へ転送する。
- * 配信者ボードは streamers.deadlock.jp に移した（apps/web）。前のボードのパス（/?period=… や /streamers/…）は
- * 字幕のサイトにないので、どのパスもトップへ送る
+ * streamers.deadlock.jp を、配信者ボード（https://deadlock.jp）へ転送する。
+ * ボードは 2026/11/19 から 11/28 まで streamers.deadlock.jp にあった。パスと検索の条件は同じなので、そのまま渡す
  */
 export default {
-	fetch(): Response {
-		return Response.redirect('https://jimaku.deadlock.jp/', 301);
+	fetch(request: Request): Response {
+		const url = new URL(request.url);
+		url.protocol = 'https:';
+		url.host = 'deadlock.jp';
+		return Response.redirect(url.href, 301);
 	},
 };
