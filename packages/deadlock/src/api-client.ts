@@ -64,7 +64,15 @@ export function createDeadlockApi(apiKey?: string, request: typeof fetch = fetch
 		 */
 		matches: (ids: number[]) =>
 			client.GET('/v1/matches/metadata', {
-				params: { query: { match_ids: ids, include_player_info: true, limit: ids.length } },
+				params: {
+					query: {
+						match_ids: ids,
+						include_player_info: true,
+						limit: ids.length,
+						// 既定はランクとノーマルだけ。配信ではプライベートロビーや Bot 戦もあるので、ID で引くときは絞らない
+						match_mode: 'ranked,unranked,private_lobby,coop_bot',
+					},
+				},
 				signal: signal(),
 			}),
 	};

@@ -119,7 +119,7 @@ test("a match that is not ingested yet asks to wait instead of failing", async (
       steamAdminAction(db, "admin", { action: "match", twitchId: "1", value: "123" }, pending),
     ).rejects.toThrow("まだ取り込まれていません");
     expect(requests.map((url) => url.pathname + url.search)).toEqual([
-      "/v1/matches/metadata?match_ids=123&include_player_info=true&limit=1",
+      "/v1/matches/metadata?match_ids=123&include_player_info=true&limit=1&match_mode=ranked%2Cunranked%2Cprivate_lobby%2Ccoop_bot",
     ]);
   } finally {
     sqlite.close();

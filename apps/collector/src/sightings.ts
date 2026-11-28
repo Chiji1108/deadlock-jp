@@ -4,8 +4,8 @@ import type { Database } from 'db';
 import { renewRun } from 'db/ingestion';
 import { errorDetails } from './logging';
 
-/** サムネイルからマッチ ID を読む。読めなければ null */
-export type ReadMatchId = (imageUrl: string) => Promise<number | null>;
+/** サムネイルからマッチ ID を読む。読めなければ null。`signal` が切れたら、途中でもやめる */
+export type ReadMatchId = (imageUrl: string, signal: AbortSignal) => Promise<number | null>;
 
 /** 1 回の実行で読む人数。未紐付けで配信中の人を 10 分おきに読んでも、毎分この人数で回りきる */
 const PER_RUN = 3;
@@ -23,29 +23,32 @@ const PROMPT =
 
 export function matchIdReader(apiKey: string): ReadMatchId {
 	const client = new Anthropic({ apiKey, maxRetries: 0, timeout: 15_000 });
-	return async (imageUrl) => {
+	return async (imageUrl, signal) => {
 		// 画像は自分で取って中身を渡す。URL を渡す形は、Twitch の robots.txt が取得を断るので使えない
-		const image = await fetch(imageUrl, { signal: AbortSignal.timeout(10_000) });
+		const image = await fetch(imageUrl, { signal });
 		if (!image.ok || image.headers.get('Content-Type') !== 'image/jpeg') throw new Error(`Thumbnail unavailable (${image.status})`);
 		let binary = '';
 		const bytes = new Uint8Array(await image.arrayBuffer());
 		for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-		const response = await client.messages.create({
-			model: 'claude-haiku-5-5',
-			max_tokens: 64,
-			// 数字を写すだけなので、考えさせない
-			thinking: { type: 'disabled' },
-			output_config: { effort: 'low' },
-			messages: [
-				{
-					role: 'user',
-					content: [
-						{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: btoa(binary) } },
-						{ type: 'text', text: PROMPT },
-					],
-				},
-			],
-		});
+		const response = await client.messages.create(
+			{
+				model: 'claude-haiku-5-5',
+				max_tokens: 64,
+				// 数字を写すだけなので、考えさせない
+				thinking: { type: 'disabled' },
+				output_config: { effort: 'low' },
+				messages: [
+					{
+						role: 'user',
+						content: [
+							{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: btoa(binary) } },
+							{ type: 'text', text: PROMPT },
+						],
+					},
+				],
+			},
+			{ signal },
+		);
 		const text = response.content.find((block) => block.type === 'text')?.text.trim() ?? '';
 		return /^\d{8,10}$/.test(text) ? Number(text) : null;
 	};
@@ -77,15 +80,16 @@ export async function collectSightings(db: Database, runId: string, read: ReadMa
 		.select({ id: collector.id })
 		.from(collector)
 		.where(and(eq(collector.id, 1), eq(collector.runId, runId)));
-	const deadline = Date.now() + BUDGET_MS;
+	// 1 人が遅くても、全体でこの時間を超えない。切れたら、残りの人は次の実行で読む
+	const budget = AbortSignal.timeout(BUDGET_MS);
 	for (const row of rows) {
-		if (Date.now() > deadline) break;
+		if (budget.aborted) break;
 		await renewRun(db, runId);
 		const startedAt = Date.now();
 		let matchId: number | null = null;
 		let failed = false;
 		try {
-			matchId = await read(fullSize(row.thumbnailUrl!));
+			matchId = await read(fullSize(row.thumbnailUrl!), budget);
 		} catch (error) {
 			// 配信が終わった直後は画像が取れない。API の一時的な失敗もある。隠れているのとは違うので、短い間隔で読み直す
 			failed = true;
