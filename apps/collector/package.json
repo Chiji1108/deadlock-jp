@@ -19,8 +19,9 @@
     "wrangler": "^4.135.0"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "db": "workspace:*",
-    "openapi-fetch": "^0.17.0",
-    "deadlock": "workspace:*"
+    "deadlock": "workspace:*",
+    "openapi-fetch": "^0.17.0"
   }
 }

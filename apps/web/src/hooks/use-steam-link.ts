@@ -32,7 +32,11 @@ export function useSteamLink(twitchId: string) {
       }
       const result = reply.result
       if (result.kind === 'candidates')
-        dispatch({ type: 'candidates', candidates: result.candidates })
+        dispatch({
+          type: 'candidates',
+          candidates: result.candidates,
+          note: ('note' in result && result.note) || '',
+        })
       if (result.kind === 'preview' || result.kind === 'unlink-preview')
         dispatch({
           type: 'preview',
@@ -86,7 +90,8 @@ export function useSteamLink(twitchId: string) {
     search: () =>
       request(
         state.method === 'direct' ? 'preview' : state.method,
-        state.value,
+        // 配信からの推定は入力がない。サーバーは空の値を受けないので、解除と同じく決まった語を送る
+        state.method === 'suggest' ? 'confirm' : state.value,
         undefined,
         true,
       ),

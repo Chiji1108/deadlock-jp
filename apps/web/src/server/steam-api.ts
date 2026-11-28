@@ -77,33 +77,43 @@ export function profiles(value: unknown) {
     ]
   })
 }
-export function matchPlayers(value: unknown, matchId: number) {
-  const info = object(object(value).match_info)
-  if (
-    info.match_id !== matchId ||
-    !Array.isArray(info.players) ||
-    info.players.length > 64
-  )
+/** 取り込み済みの試合ごとの選手。応答にない試合は、まだ取り込まれていない */
+export function matchesPlayers(value: unknown) {
+  if (!Array.isArray(value) || value.length > 64)
     throw new SteamLinkError('試合データを確認できませんでした。')
-  const seen = new Set<number>()
-  return info.players.flatMap((raw) => {
-    const p = object(raw)
-    if (
-      typeof p.account_id !== 'number' ||
-      !Number.isInteger(p.account_id) ||
-      p.account_id <= 0 ||
-      p.account_id > 4294967295 ||
-      seen.has(p.account_id)
-    )
-      return []
-    seen.add(p.account_id)
-    return [
-      {
-        accountId: p.account_id,
-        heroId: typeof p.hero_id === 'number' ? p.hero_id : null,
-      },
-    ]
-  })
+  return new Map(
+    value.map((raw) => {
+      const info = object(raw)
+      if (
+        typeof info.match_id !== 'number' ||
+        !Array.isArray(info.players) ||
+        info.players.length > 64
+      )
+        throw new SteamLinkError('試合データを確認できませんでした。')
+      const seen = new Set<number>()
+      return [
+        info.match_id,
+        info.players.flatMap((player) => {
+          const p = object(player)
+          if (
+            typeof p.account_id !== 'number' ||
+            !Number.isInteger(p.account_id) ||
+            p.account_id <= 0 ||
+            p.account_id > 4294967295 ||
+            seen.has(p.account_id)
+          )
+            return []
+          seen.add(p.account_id)
+          return [
+            {
+              accountId: p.account_id,
+              heroId: typeof p.hero_id === 'number' ? p.hero_id : null,
+            },
+          ]
+        }),
+      ] as const
+    }),
+  )
 }
 export function steamApi(apiKey?: string, request: typeof fetch = fetch) {
   const client = createDeadlockApi(apiKey, request, 15_000)
@@ -144,7 +154,8 @@ export function steamApi(apiKey?: string, request: typeof fetch = fetch) {
       const value = await read(client.rank(id), [403, 404])
       return value === null ? null : parseRank(value)
     },
-    match: async (id: number) => matchPlayers(await read(client.match(id)), id),
+    matches: async (ids: number[]) =>
+      matchesPlayers((await read(client.matches(ids), [404])) ?? []),
     heroes: async () => parseHeroes(await read(client.heroes())),
   }
 }

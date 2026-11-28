@@ -33,6 +33,7 @@ const methods = {
   },
   search: { label: '名前検索', placeholder: 'プレイヤーネーム' },
   match: { label: 'マッチID', placeholder: 'マッチID' },
+  suggest: { label: '配信から推定', placeholder: '' },
 }
 export function SteamLinkDialog({
   twitchId,
@@ -46,6 +47,7 @@ export function SteamLinkDialog({
     method,
     value,
     candidates,
+    note,
     preview,
     selected,
     error,
@@ -92,28 +94,42 @@ export function SteamLinkDialog({
                   void search()
                 }}
               >
-                <Field>
-                  <FieldLabel htmlFor="steam-link-input">
-                    {methods[method].label}
-                  </FieldLabel>
-                  <Input
-                    id="steam-link-input"
-                    value={value}
-                    maxLength={250}
-                    disabled={busy}
-                    placeholder={methods[method].placeholder}
-                    onChange={(event) => setValue(event.target.value)}
-                  />
-                  {method === 'direct' && (
-                    <FieldDescription>
-                      SteamID64・SteamID3・account
-                      IDに対応。カスタムURL（/id/…）は非対応です。
-                    </FieldDescription>
-                  )}
-                </Field>
-                <Button type="submit" disabled={busy || !value.trim()}>
+                {method === 'suggest' ? (
+                  <p className="text-sm text-muted-foreground">
+                    配信画面に映ったマッチIDを自動で読み取り、複数の試合に出ているアカウントを候補にします。試合がDeadlock
+                    APIに取り込まれるまで、数時間かかります。
+                  </p>
+                ) : (
+                  <Field>
+                    <FieldLabel htmlFor="steam-link-input">
+                      {methods[method].label}
+                    </FieldLabel>
+                    <Input
+                      id="steam-link-input"
+                      value={value}
+                      maxLength={250}
+                      disabled={busy}
+                      placeholder={methods[method].placeholder}
+                      onChange={(event) => setValue(event.target.value)}
+                    />
+                    {method === 'direct' && (
+                      <FieldDescription>
+                        SteamID64・SteamID3・account
+                        IDに対応。カスタムURL（/id/…）は非対応です。
+                      </FieldDescription>
+                    )}
+                  </Field>
+                )}
+                <Button
+                  type="submit"
+                  disabled={busy || (method !== 'suggest' && !value.trim())}
+                >
                   {busy && <Spinner data-icon="inline-start" />}
-                  {method === 'direct' ? 'アカウントを確認' : '検索'}
+                  {method === 'direct'
+                    ? 'アカウントを確認'
+                    : method === 'suggest'
+                      ? '候補を出す'
+                      : '検索'}
                 </Button>
               </form>
               {!preview && error && (
@@ -123,7 +139,10 @@ export function SteamLinkDialog({
               )}
               {candidates && (
                 <div className="flex flex-col gap-2" aria-live="polite">
-                  {!candidates.length && (
+                  {note && (
+                    <p className="text-sm text-muted-foreground">{note}</p>
+                  )}
+                  {!candidates.length && !note && (
                     <p className="text-sm text-muted-foreground">
                       候補が見つかりませんでした。入力内容や検索方法を変えてお試しください。
                     </p>
@@ -148,6 +167,7 @@ export function SteamLinkDialog({
                         <span className="text-xs text-muted-foreground">
                           ID: {candidate.accountId}
                           {candidate.linkedTo ? ` · ${candidate.linkedTo}` : ''}
+                          {candidate.seenIn ? ` · ${candidate.seenIn}` : ''}
                         </span>
                         {candidate.heroName && (
                           <span className="inline-flex items-center gap-1 text-xs">

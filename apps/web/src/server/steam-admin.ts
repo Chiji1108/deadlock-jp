@@ -1,4 +1,15 @@
-import { and, eq, inArray, isNotNull, sql, streamers } from 'db'
+import {
+  CONFIRMED_READS,
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  sightings,
+  sql,
+  streamers,
+} from 'db'
 import type { Database } from 'db'
 import { rateLimit } from 'db/auth-schema'
 import { saveSteamLink, storeLinkPreview, SteamLinkError } from 'db/steam-links'
@@ -6,7 +17,7 @@ import type { createAuth } from '@/lib/auth/config'
 import { parseSteamInput, steamApi } from './steam-api'
 
 export type SteamActionInput = {
-  action: 'search' | 'match' | 'preview' | 'unlink-preview' | 'save'
+  action: 'search' | 'match' | 'suggest' | 'preview' | 'unlink-preview' | 'save'
   twitchId: string
   value: string
 }
@@ -16,6 +27,8 @@ export type SteamCandidate = {
   avatar: string | null
   heroName?: string
   heroImage?: string | null
+  /** 配信から読めた試合のうち、何試合に出ていたか */
+  seenIn?: string
   linkedTo: string | null
 }
 export async function requireSteamAdmin(
@@ -56,9 +69,14 @@ export async function steamAdminAction(
   const input = raw as Partial<SteamActionInput> | null
   if (
     !input ||
-    !['search', 'match', 'preview', 'unlink-preview', 'save'].includes(
-      input.action ?? '',
-    ) ||
+    ![
+      'search',
+      'match',
+      'suggest',
+      'preview',
+      'unlink-preview',
+      'save',
+    ].includes(input.action ?? '') ||
     typeof input.twitchId !== 'string' ||
     !/^\d{1,30}$/.test(input.twitchId) ||
     typeof input.value !== 'string' ||
@@ -161,7 +179,11 @@ export async function steamAdminAction(
       Number(value) <= 0
     )
       throw new SteamLinkError('マッチIDは正の整数で入力してください。')
-    const players = await api.match(Number(value))
+    const players = (await api.matches([Number(value)])).get(Number(value))
+    if (!players)
+      throw new SteamLinkError(
+        'この試合はDeadlock APIにまだ取り込まれていません。マッチIDを確かめ、試合が終わってから数時間待って再試行してください。',
+      )
     if (!players.length) return { kind: 'candidates' as const, candidates: [] }
     const [profiles, heroes] = await Promise.all([
       api.profiles(players.map((p) => p.accountId)),
@@ -182,6 +204,54 @@ export async function steamAdminAction(
           }
         }),
       ),
+    }
+  }
+  if (input.action === 'suggest') {
+    // 配信のサムネイルから読めた試合（collector がためる）を引き、複数の試合に出ている人を候補にする。
+    // 同じ試合に居合わせただけの人は 1 試合にしか出ないので、残るのは本人と、いつも組んでいる人
+    const seen = await db
+      .select({ matchId: sightings.matchId })
+      .from(sightings)
+      .where(
+        and(
+          eq(sightings.twitchId, target.twitchId),
+          gte(sightings.reads, CONFIRMED_READS),
+        ),
+      )
+      .orderBy(desc(sightings.lastSeenAt))
+      .limit(10)
+    if (!seen.length)
+      return {
+        kind: 'candidates' as const,
+        candidates: [],
+        note: '配信画面からマッチIDをまだ読み取れていません。マッチIDを隠している配信では読み取れません。',
+      }
+    const matches = await api.matches(seen.map((row) => row.matchId))
+    const appearances = new Map<number, number>()
+    for (const players of matches.values())
+      for (const p of players)
+        appearances.set(p.accountId, (appearances.get(p.accountId) ?? 0) + 1)
+    const repeated = [...appearances]
+      .filter(([, count]) => count >= 2)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+    const profiles = repeated.length
+      ? await api.profiles(repeated.map(([accountId]) => accountId))
+      : []
+    return {
+      kind: 'candidates' as const,
+      candidates: await annotate(
+        repeated.map(([accountId, count]) => {
+          const profile = profiles.find((row) => row.accountId === accountId)
+          return {
+            accountId,
+            name: profile?.name ?? `Steam ID: ${accountId}`,
+            avatar: profile?.avatar ?? null,
+            seenIn: `${matches.size}試合中${count}試合に出場`,
+          }
+        }),
+      ),
+      note: `配信画面から読み取った${seen.length}試合のうち、${matches.size}試合がDeadlock APIに取り込み済みです。候補を出すには2試合以上が必要です。`,
     }
   }
   const id = parseSteamInput(value)

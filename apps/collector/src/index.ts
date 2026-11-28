@@ -3,12 +3,14 @@ import type { StreamerRecord } from 'db';
 import { acquireRun, applyObservation, renewRun } from 'db/ingestion';
 import { TwitchClient } from './twitch';
 import { refreshEnrichment } from './enrichment';
+import { collectSightings, matchIdReader } from './sightings';
 import { errorDetails } from './logging';
 export interface CollectorEnv {
 	DB: D1Database;
 	TWITCH_CLIENT_ID?: string;
 	TWITCH_CLIENT_SECRET?: string;
 	DEADLOCK_API_KEY?: string;
+	ANTHROPIC_API_KEY?: string;
 }
 let cachedClient: { id: string; secret: string; client: TwitchClient } | undefined;
 function getClient(id: string, secret: string) {
@@ -150,6 +152,21 @@ export async function collect(env: CollectorEnv, scheduledAt: number, client?: T
 				twitchCollectionRetained: true,
 				error: errorDetails(error),
 			});
+		}
+		if (env.ANTHROPIC_API_KEY) {
+			const sightingsStartedAt = Date.now();
+			stage = 'sightings';
+			try {
+				await collectSightings(db, runId, matchIdReader(env.ANTHROPIC_API_KEY));
+			} catch (error) {
+				console.error('collector.sightings.failed', {
+					runId,
+					stage,
+					durationMs: Date.now() - sightingsStartedAt,
+					twitchCollectionRetained: true,
+					error: errorDetails(error),
+				});
+			}
 		}
 	} catch (error) {
 		const message = error instanceof Error ? error.message : 'Collection failed';
