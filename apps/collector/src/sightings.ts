@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { CONFIRMED_READS, and, asc, collector, eq, exists, gte, isNotNull, isNull, lt, lte, sightings, sql, streamers } from 'db';
 import type { Database } from 'db';
 import { renewRun } from 'db/ingestion';
+import { dueForSighting, saveSighting } from 'db/sightings';
 import { errorDetails } from './logging';
 
 /** サムネイルからマッチ ID を読む。読めなければ null。`signal` が切れたら、途中でもやめる */
@@ -13,8 +13,6 @@ const PER_RUN = 3;
 const NEXT_READ_MS = 600_000;
 /** ID が映っていなかったときの間隔。隠している人や試合の合間を、読み続けない */
 const NEXT_READ_HIDDEN_MS = 1_800_000;
-/** 確かな試合がこれだけたまったら、その人はもう読まない。本人に絞るには 3 試合でほぼ足りる */
-const ENOUGH_MATCHES = 6;
 /** 読み取りに使ってよい時間。長引くと次の分の収集がロックで飛ぶので、残りは次の実行に回す */
 const BUDGET_MS = 30_000;
 
@@ -58,38 +56,16 @@ export function matchIdReader(apiKey: string): ReadMatchId {
 const fullSize = (thumbnailUrl: string) => thumbnailUrl.replace('-640x360.', '-1920x1080.');
 
 export async function collectSightings(db: Database, runId: string, read: ReadMatchId, now = Date.now()) {
-	const confirmed = db
-		.select({ count: sql<number>`count(*)` })
-		.from(sightings)
-		.where(and(eq(sightings.twitchId, streamers.twitchId), gte(sightings.reads, CONFIRMED_READS)));
-	const rows = await db
-		.select({ twitchId: streamers.twitchId, thumbnailUrl: streamers.thumbnailUrl })
-		.from(streamers)
-		.where(
-			and(
-				eq(streamers.isLive, true),
-				isNull(streamers.steamAccountId),
-				isNotNull(streamers.thumbnailUrl),
-				lte(streamers.sightingDueAt, now),
-				lt(sql`(${confirmed})`, ENOUGH_MATCHES),
-			),
-		)
-		.orderBy(asc(streamers.sightingDueAt))
-		.limit(PER_RUN);
-	const ownRun = db
-		.select({ id: collector.id })
-		.from(collector)
-		.where(and(eq(collector.id, 1), eq(collector.runId, runId)));
 	// 1 人が遅くても、全体でこの時間を超えない。切れたら、残りの人は次の実行で読む
 	const budget = AbortSignal.timeout(BUDGET_MS);
-	for (const row of rows) {
+	for (const row of await dueForSighting(db, now, PER_RUN)) {
 		if (budget.aborted) break;
 		await renewRun(db, runId);
 		const startedAt = Date.now();
 		let matchId: number | null = null;
 		let failed = false;
 		try {
-			matchId = await read(fullSize(row.thumbnailUrl!), budget);
+			matchId = await read(fullSize(row.thumbnailUrl), budget);
 		} catch (error) {
 			// 配信が終わった直後は画像が取れない。API の一時的な失敗もある。隠れているのとは違うので、短い間隔で読み直す
 			failed = true;
@@ -101,31 +77,6 @@ export async function collectSightings(db: Database, runId: string, read: ReadMa
 			});
 		}
 		const at = Date.now();
-		const next = db
-			.update(streamers)
-			.set({ sightingDueAt: at + (matchId === null && !failed ? NEXT_READ_HIDDEN_MS : NEXT_READ_MS) })
-			.where(and(eq(streamers.twitchId, row.twitchId), exists(ownRun)));
-		if (matchId === null) await next;
-		else
-			await db.batch([
-				db
-					.insert(sightings)
-					.select(
-						db
-							.select({
-								twitchId: sql<string>`${row.twitchId}`.as('twitchId'),
-								matchId: sql<number>`${matchId}`.as('matchId'),
-								reads: sql<number>`1`.as('reads'),
-								lastSeenAt: sql<number>`${at}`.as('lastSeenAt'),
-							})
-							.from(collector)
-							.where(and(eq(collector.id, 1), eq(collector.runId, runId))),
-					)
-					.onConflictDoUpdate({
-						target: [sightings.twitchId, sightings.matchId],
-						set: { reads: sql`${sightings.reads} + 1`, lastSeenAt: at },
-					}),
-				next,
-			]);
+		await saveSighting(db, runId, row.twitchId, matchId, at + (matchId === null && !failed ? NEXT_READ_HIDDEN_MS : NEXT_READ_MS), at);
 	}
 }

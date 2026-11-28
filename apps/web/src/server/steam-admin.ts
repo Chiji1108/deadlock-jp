@@ -1,17 +1,7 @@
-import {
-  CONFIRMED_READS,
-  and,
-  desc,
-  eq,
-  gte,
-  inArray,
-  isNotNull,
-  sightings,
-  sql,
-  streamers,
-} from 'db'
+import { and, eq, inArray, isNotNull, sql, streamers } from 'db'
 import type { Database } from 'db'
 import { rateLimit } from 'db/auth-schema'
+import { confirmedMatches } from 'db/sightings'
 import { saveSteamLink, storeLinkPreview, SteamLinkError } from 'db/steam-links'
 import type { createAuth } from '@/lib/auth/config'
 import { parseSteamInput, steamApi } from './steam-api'
@@ -168,24 +158,14 @@ export async function steamAdminAction(
   if (input.action === 'suggest') {
     // 配信のサムネイルから読めた試合（collector がためる）を引き、複数の試合に出ている人を候補にする。
     // 同じ試合に居合わせただけの人は 1 試合にしか出ないので、残るのは本人と、いつも組んでいる人
-    const seen = await db
-      .select({ matchId: sightings.matchId })
-      .from(sightings)
-      .where(
-        and(
-          eq(sightings.twitchId, target.twitchId),
-          gte(sightings.reads, CONFIRMED_READS),
-        ),
-      )
-      .orderBy(desc(sightings.lastSeenAt))
-      .limit(10)
+    const seen = await confirmedMatches(db, target.twitchId)
     if (!seen.length)
       return {
         kind: 'candidates' as const,
         candidates: [],
         note: '配信画面からマッチIDをまだ読み取れていません。マッチIDを隠している配信では読み取れません。',
       }
-    const matches = await api.matches(seen.map((row) => row.matchId))
+    const matches = await api.matches(seen)
     const appearances = new Map<number, number>()
     for (const players of matches.values())
       for (const p of players)

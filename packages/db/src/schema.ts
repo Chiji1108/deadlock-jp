@@ -136,8 +136,6 @@ export const sessions = sqliteTable(
   (t) => [index("sessions_recent").on(t.twitchId, desc(t.startedAt), t.id)],
 );
 // 配信のサムネイルから読めたマッチ ID。Steam 未紐付けの配信者の候補を出すために、試合ごとに読めた回数を持つ
-/** この回数読めた試合だけを確かとみなす（1 回きりの読み間違いを入れない） */
-export const CONFIRMED_READS = 2;
 export const sightings = sqliteTable(
   "match_sightings",
   {
