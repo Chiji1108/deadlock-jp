@@ -81,6 +81,7 @@ export const streamers = sqliteTable(
     enrichmentDueAt: integer("enrichment_due_at").notNull().default(0),
     enrichmentFailures: integer("enrichment_failures").notNull().default(0),
     enrichmentError: text("enrichment_error"),
+    sightingDueAt: integer("sighting_due_at").notNull().default(0),
   },
   (t) => [
     index("streamers_live")
@@ -102,6 +103,9 @@ export const streamers = sqliteTable(
     index("streamers_enrichment")
       .on(t.enrichmentDueAt)
       .where(sql`${t.steamAccountId} IS NOT NULL`),
+    index("streamers_sighting")
+      .on(t.sightingDueAt)
+      .where(sql`${t.steamAccountId} IS NULL`),
     check(
       "positive_metrics",
       sql`${t.durationSeconds} >= 0 AND ${t.viewerSeconds} >= 0 AND ${t.peakViewers} >= 0`,
@@ -130,6 +134,19 @@ export const sessions = sqliteTable(
     ...counters(),
   },
   (t) => [index("sessions_recent").on(t.twitchId, desc(t.startedAt), t.id)],
+);
+// 配信のサムネイルから読めたマッチ ID。Steam 未紐付けの配信者の候補を出すために、試合ごとに読めた回数を持つ
+export const sightings = sqliteTable(
+  "match_sightings",
+  {
+    twitchId: text("twitch_id")
+      .notNull()
+      .references(() => streamers.twitchId),
+    matchId: integer("match_id").notNull(),
+    reads: integer().notNull().default(1),
+    lastSeenAt: integer("last_seen_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.twitchId, t.matchId] })],
 );
 export const daily = sqliteTable(
   "daily_stats",

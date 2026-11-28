@@ -48,6 +48,17 @@ export async function renewRun(db: Database, runId: string, now = Date.now()) {
     .get();
   if (!row) throw new Error("Collection lease lost");
 }
+/**
+ * まだこの実行の番か。収集のあとの仕事（補完、サムネイルの読み取り）はロックを持たないので、
+ * 次の収集が始まると持ち主が替わる。そうなったら手を止める（書き込みも、持ち主でなければ通らない）
+ */
+export async function ownsRun(db: Database, runId: string) {
+  return !!(await db
+    .select({ id: collector.id })
+    .from(collector)
+    .where(and(eq(collector.id, 1), eq(collector.runId, runId)))
+    .get());
+}
 // An ownership fence AND an observation-version fence guard every write. The
 // final streamer update advances the version. D1 batch commits all rollups or none.
 export async function applyObservation(

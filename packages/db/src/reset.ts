@@ -1,6 +1,14 @@
 import { and, eq, exists, isNull, sql } from "drizzle-orm";
 import type { Database } from "./index";
-import { cache, collector, daily, hourly, sessions, streamers } from "./schema";
+import {
+  cache,
+  collector,
+  daily,
+  hourly,
+  sessions,
+  sightings,
+  streamers,
+} from "./schema";
 import { ORIGINAL_MEASUREMENT_START } from "./time";
 
 // One transaction: preserve only Twitch/Steam associations and authentication.
@@ -27,6 +35,7 @@ export async function resetMeasurements(
     db.delete(daily).where(guard),
     db.delete(hourly).where(guard),
     db.delete(cache).where(guard),
+    db.delete(sightings).where(guard),
     db.delete(streamers).where(and(guard, isNull(streamers.steamAccountId))),
     db
       .update(streamers)
@@ -59,6 +68,7 @@ export async function resetMeasurements(
         enrichmentDueAt: 0,
         enrichmentFailures: 0,
         enrichmentError: null,
+        sightingDueAt: 0,
       })
       .where(guard),
     db
@@ -78,5 +88,5 @@ export async function resetMeasurements(
       .where(generation)
       .returning({ measurementStartedAt: collector.measurementStartedAt }),
   ]);
-  return result[6].at(0) ?? null;
+  return result[7].at(0) ?? null;
 }

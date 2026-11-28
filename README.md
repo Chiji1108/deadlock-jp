@@ -46,17 +46,19 @@ bun run --filter collector deploy
 
 Drizzle Kitが生成する `packages/db/migrations/*/migration.sql` をWranglerが適用します。スキーマの正本は `schema.ts` と `auth-schema.ts` です。起動時の自動マイグレーションや別系統の `drizzle-kit push` は使いません。
 
-本番のTwitch認証情報はcollectorのWorkers Secrets `TWITCH_CLIENT_ID` / `TWITCH_CLIENT_SECRET` に設定します。必要なら `DEADLOCK_API_KEY` も設定します。webには外部APIの秘密情報は不要です。
+本番のTwitch認証情報はcollectorのWorkers Secrets `TWITCH_CLIENT_ID` / `TWITCH_CLIENT_SECRET` に設定します。必要なら `DEADLOCK_API_KEY` と、マッチIDの読み取りに使う `ANTHROPIC_API_KEY` も設定します。webには外部APIの秘密情報は不要です。
 
 ## 集計と運用
 
 - 初期順序は配信中 → 総視聴時間 → Twitch ID。各列のソートはD1の索引付き累計列を使用します。ランクは高い順／低い順とも、認定中・未取得を末尾にします。
 - 総視聴時間は前回視聴者数 × 観測間隔、平均視聴者は総視聴時間 ÷ 配信時間。単純なサンプル平均ではありません。
 - 3分を超える観測欠落は加算せず、配信区間を分けます。LIVE判定は最後の収集成功から3分以内。初回はSSRで表示し、一覧・詳細は約1分ごとにloaderを再取得します。非表示タブ・オフライン時は取得を停止し、復帰時に更新します。取得中は重複実行しません。
-- Cronの重複を期限付きロックで排除し、観測バージョンと実行IDで古い書き込みを防ぎます。配信区間・時間別・日別・累計をDrizzleのD1 batchで同時確定します。
+- Cronの重複を期限付きロックで排除し、観測バージョンと実行IDで古い書き込みを防ぎます。ロックを持つのはTwitchの収集の間だけで、収集が済んだら手放します。そのあとのDeadlockの補完とサムネイルの読み取りは、外部APIが遅くても次の分の収集を待たせず、次の収集が始まったら手を止めます（書き込みは実行IDで弾かれます）。配信区間・時間別・日別・累計をDrizzleのD1 batchで同時確定します。
 - Twitch一覧の全ページと、一覧から消えた配信者の再確認が成功してから集計します。API失敗を配信終了として扱いません。プロフィール画像は約24時間キャッシュします。
 - 毎分の生サンプルは保存しません。累計・日別・時間別・配信区間を残し、将来の期間集計に対応します。詳細のヒートマップは直近最大90日、最近の配信は20件です。
 - Steam未紐付けはランク・試合時間を「—」で表示します。管理者は配信者詳細画面からSteamを紐付けできます。
+- マッチIDでの検索は、Deadlock APIに取り込み済みの試合（`/v1/matches/metadata`）から選手とヒーローを出します。配信画面の右下か、リザルト画面の右上にあるマッチIDを入れれば、Deadlockを起動しなくても候補が出ます。取り込まれるのは、どこかで一度でも要求された試合で、試合が終わってから数時間かかります。それまでは「まだ取り込まれていません」と出ます。1試合ずつ取りに行くAPIや進行中の試合の中継は、Deadlock API側のSteamアカウントの枠（Valveの上限は1日10回）を使うので使いません。
+- Steam未紐付けで配信中の人は、collectorが配信のサムネイル（1080p）からマッチIDを読み取ってためます（`apps/collector/src/sightings.ts`、`match_sightings`）。Claude Haikuに画像を渡して数字だけを答えさせます。1人あたり10分おき（IDが映っていなければ30分おき）、毎分最大3人で、2回以上読めた試合が6つたまった人はもう読みません。紐付けダイアログの「配信から推定」は、ためた試合を上のAPIで引き、2試合以上に出ているアカウントを候補に出します（居合わせただけの人は1試合にしか出ないので、残るのは本人と、いつも組んでいる人）。保存は管理者が確認して行います。マッチIDを隠している配信では読み取れません。collectorのWorkers Secret `ANTHROPIC_API_KEY` がなければ、読み取りは行いません。
 - Steam紐付け済みで、日本語Deadlock配信中と確認できた人だけ、ランク・通常モードの累計試合時間・直近20試合を約1時間ごとに更新（更新予定時刻が古い順に毎分最大5人）。オフライン・別カテゴリ配信中・未観測の人は取得せず、最後の取得値を保持します。配信再開時に更新予定時刻を過ぎていれば再び対象になり、1時間の更新間隔や失敗時の待機時間は維持します。一時失敗は前回値を保持しバックオフ、403/404は対象値を消去します。紐付け変更時は旧アカウントのキャッシュを消し `enrichment_due_at` を0にする必要があります。
 - `collector_state` と `streamers.enrichment_error` で取得状況を確認できます。Twitch成功時刻とDeadlock補完失敗は分けて扱います。
 - collectorの実行ログは `runId` で追跡できます。`collector.started` はDBアクセス前の起動、`collector.skipped` はスキップ理由（`lease_active`: ロック有効、`scheduled_time_not_newer`: 同じ／古い実行予定時刻、`missing_twitch_credentials`: Twitch認証設定不足）、`collector.collected` はTwitch収集・保存成功（配信件数と所要時間）です。成功ログはDeadlock補完の成功を意味しません。ロック取得失敗時の理由は取得後の診断用スナップショットで、並行実行で状態が変わった場合は `state_changed`、診断の読み取りに失敗した場合は `run_not_acquired` を記録します。既存の `collector.failed` はロック取得時のDBエラーも記録します。起動ログが途絶えた場合はcron実行履歴とログ保存設定も確認してください。

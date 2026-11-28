@@ -2,3 +2,5 @@ TWITCH_CLIENT_ID=
 TWITCH_CLIENT_SECRET=
 # Optional
 DEADLOCK_API_KEY=
+# Optional: 配信のサムネイルからマッチIDを読む（未紐付けの配信者の候補出し）
+ANTHROPIC_API_KEY=

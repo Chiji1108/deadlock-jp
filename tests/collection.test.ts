@@ -1,5 +1,5 @@
 import { createDeadlockClient } from "deadlock";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import {
   collector,
   daily,
@@ -275,6 +275,53 @@ describe("external API failure handling", () => {
     expect((await read())?.isLive).toBe(true);
     expect((await read())?.durationSeconds).toBe(0);
     expect((await db.select().from(collector).get())?.state).toBe("error");
+  });
+  test("after Twitch is collected the lease is released, so slow enrichment cannot make the next minute skip", async () => {
+    const { db, binding, read } = await setup();
+    await db
+      .update(collector)
+      .set({ runId: null, leaseUntil: 0, lastScheduledAt: 0 });
+    await db.insert(streamers).values({ twitchId: live.twitchId, steamAccountId: 5 });
+    const now = Date.now();
+    const client = {
+      gameId: async () => "game",
+      discover: async () => [
+        {
+          user_id: live.twitchId,
+          id: "stream",
+          user_login: "test",
+          user_name: "テスト",
+          title: "Deadlock",
+          viewer_count: 10,
+          started_at: new Date(now - 3600000).toISOString(),
+          game_id: "game",
+          language: "ja",
+        },
+      ],
+      byUsers: async () => [],
+      profiles: async () => [],
+    } as unknown as TwitchClient;
+    let during: typeof collector.$inferSelect | undefined;
+    let next: Promise<unknown> | undefined;
+    const mock = spyOn(globalThis, "fetch").mockImplementation(async () => {
+      // 1 回目の実行の補完が Deadlock API を待っている間に、次の分の収集が来る
+      if (!next) {
+        during = await db.select().from(collector).get();
+        next = collect({ DB: binding }, now + 60000, client);
+        await next;
+      }
+      return Response.json([]);
+    });
+    try {
+      await collect({ DB: binding }, now, client);
+    } finally {
+      mock.mockRestore();
+    }
+    expect(during).toMatchObject({ state: "ready", leaseUntil: 0 });
+    expect(during?.runId).toBeString();
+    // 次の分は飛ばされずに収集でき、2 回分の観測が入っている
+    expect((await db.select().from(collector).get())?.lastScheduledAt).toBe(now + 60000);
+    expect((await read())?.isLive).toBe(true);
   });
   test("transient enrichment errors retain each successful field; unlink fences stale data", async () => {
     const { db, read } = await setup();

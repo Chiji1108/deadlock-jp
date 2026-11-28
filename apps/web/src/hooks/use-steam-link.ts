@@ -2,9 +2,16 @@ import { useReducer, useRef } from 'react'
 import { useRouter } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { steamAction } from '@/server/steam.functions'
-import type { SteamCandidate } from '@/server/steam-admin'
+import type { SteamActionInput, SteamCandidate } from '@/server/steam-admin'
 import { initialSteamLinkState, steamLinkReducer } from './steam-link-state'
-import type { Method, Operation } from './steam-link-state'
+import type { Method } from './steam-link-state'
+
+/** 配信者は、このフックが持っている */
+type Action = SteamActionInput extends infer T
+  ? T extends unknown
+    ? Omit<T, 'twitchId'>
+    : never
+  : never
 
 export function useSteamLink(twitchId: string) {
   const router = useRouter()
@@ -14,25 +21,26 @@ export function useSteamLink(twitchId: string) {
   const preview =
     state.screen.kind === 'confirming' ? state.screen.preview : null
   async function request(
-    action: Operation,
-    input: string,
+    action: Action,
     candidate?: SteamCandidate,
     clearCandidates = false,
   ) {
     if (working.current) return
     working.current = true
-    dispatch({ type: 'start', operation: action, clearCandidates })
+    dispatch({ type: 'start', operation: action.action, clearCandidates })
     try {
-      const reply = await steamAction({
-        data: { action, twitchId, value: input },
-      })
+      const reply = await steamAction({ data: { ...action, twitchId } })
       if (!reply.ok) {
         dispatch({ type: 'error', error: reply.message })
         return
       }
       const result = reply.result
       if (result.kind === 'candidates')
-        dispatch({ type: 'candidates', candidates: result.candidates })
+        dispatch({
+          type: 'candidates',
+          candidates: result.candidates,
+          note: ('note' in result && result.note) || '',
+        })
       if (result.kind === 'preview' || result.kind === 'unlink-preview')
         dispatch({
           type: 'preview',
@@ -85,8 +93,12 @@ export function useSteamLink(twitchId: string) {
     },
     search: () =>
       request(
-        state.method === 'direct' ? 'preview' : state.method,
-        state.value,
+        state.method === 'suggest'
+          ? { action: 'suggest' }
+          : {
+              action: state.method === 'direct' ? 'preview' : state.method,
+              value: state.value,
+            },
         undefined,
         true,
       ),

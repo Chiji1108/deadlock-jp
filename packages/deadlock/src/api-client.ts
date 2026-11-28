@@ -57,9 +57,22 @@ export function createDeadlockApi(apiKey?: string, request: typeof fetch = fetch
 				params: { query: { account_ids: ids } },
 				signal: signal(),
 			}),
-		match: (id: number) =>
-			client.GET('/v1/matches/{match_id}/metadata', {
-				params: { path: { match_id: id } },
+		/**
+		 * deadlock-api に取り込み済みの試合を引く。1 試合ずつ取りに行く /v1/matches/{match_id}/metadata は、
+		 * 未取り込みの試合で運営の Steam アカウントの枠（Valve の上限は 1 日 10 回）を使うので使わない。
+		 * 試合が終わってから取り込まれるまで 1〜2 時間ほどかかり、それまでは 404 になる
+		 */
+		matches: (ids: number[]) =>
+			client.GET('/v1/matches/metadata', {
+				params: {
+					query: {
+						match_ids: ids,
+						include_player_info: true,
+						limit: ids.length,
+						// 既定はランクとノーマルだけ。配信ではプライベートロビーや Bot 戦もあるので、ID で引くときは絞らない
+						match_mode: 'ranked,unranked,private_lobby,coop_bot',
+					},
+				},
 				signal: signal(),
 			}),
 	};

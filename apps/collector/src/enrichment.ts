@@ -1,6 +1,6 @@
 import { and, asc, cache, collector, eq, exists, isNotNull, lte, sql, streamers } from 'db';
 import type { Database, StreamerRecord } from 'db';
-import { renewRun } from 'db/ingestion';
+import { ownsRun } from 'db/ingestion';
 import type { parseHistory, parseRank } from 'deadlock/model';
 import type { HeroAsset } from 'deadlock/model';
 import { createDeadlockClient } from 'deadlock';
@@ -50,7 +50,7 @@ export async function refreshEnrichment(db: Database, runId: string, apiKey?: st
 	const client = createDeadlockClient(apiKey);
 	const assets = await heroes(db, runId, client);
 	for (const row of rows) {
-		await renewRun(db, runId);
+		if (!(await ownsRun(db, runId))) return;
 		const account = row.steamAccountId!;
 		const startedAt = Date.now();
 		const [rank, history, time] = await Promise.all([client.rank(account), client.history(account, assets), client.matchTime(account)]);
