@@ -155,8 +155,10 @@ export function SteamLinkDialog({
                       disabled={busy || !!candidate.linkedTo}
                       onClick={() =>
                         request(
-                          'preview',
-                          String(candidate.accountId),
+                          {
+                            action: 'preview',
+                            value: String(candidate.accountId),
+                          },
                           candidate,
                         )
                       }
@@ -192,7 +194,7 @@ export function SteamLinkDialog({
             <Button
               variant="destructive"
               disabled={busy}
-              onClick={() => request('unlink-preview', 'confirm')}
+              onClick={() => request({ action: 'unlink-preview' })}
             >
               紐付けを解除
             </Button>
@@ -285,7 +287,9 @@ export function SteamLinkDialog({
                 preview?.kind === 'unlink-preview' ? 'destructive' : 'default'
               }
               disabled={busy || !preview}
-              onClick={() => preview && request('save', preview.token)}
+              onClick={() =>
+                preview && request({ action: 'save', value: preview.token })
+              }
             >
               {busy && <Spinner data-icon="inline-start" />}
               {preview?.kind === 'unlink-preview'

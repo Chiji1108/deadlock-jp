@@ -159,7 +159,7 @@ test("matches read from the stream suggest the accounts that appear in more than
     );
   });
   const suggest = () =>
-    steamAdminAction(db, "admin", { action: "suggest", twitchId: "1", value: "confirm" }, stream);
+    steamAdminAction(db, "admin", { action: "suggest", twitchId: "1" }, stream);
   try {
     expect(await suggest()).toMatchObject({ candidates: [], note: expect.stringContaining("まだ読み取れていません") });
     expect(asked).toEqual([]);
@@ -181,6 +181,27 @@ test("matches read from the stream suggest the accounts that appear in more than
         { accountId: 99, seenIn: "3試合中2試合に出場", linkedTo: "別の配信者に紐付け済み" },
       ],
     });
+  } finally {
+    sqlite.close();
+  }
+});
+test("actions that take a value reject an empty one, and the others need none", async () => {
+  const { db, sqlite } = await setup();
+  try {
+    for (const action of ["search", "match", "preview", "save"])
+      for (const value of [undefined, "", "  ", "x".repeat(251)])
+        await expect(
+          steamAdminAction(db, "admin", { action, twitchId: "1", value }, api()),
+        ).rejects.toThrow("入力内容を確認してください");
+    await expect(
+      steamAdminAction(db, "admin", { action: "delete", twitchId: "1", value: "1" }, api()),
+    ).rejects.toThrow("入力内容を確認してください");
+    await expect(
+      steamAdminAction(db, "admin", { action: "suggest", twitchId: "1; drop" }, api()),
+    ).rejects.toThrow("入力内容を確認してください");
+    expect(
+      await steamAdminAction(db, "admin", { action: "unlink-preview", twitchId: "1" }, api()),
+    ).toMatchObject({ kind: "unlink-preview" });
   } finally {
     sqlite.close();
   }
@@ -356,7 +377,7 @@ test("unlink requires a fresh confirmation, preserves Twitch metrics and rejects
     const preview = await steamAdminAction(
       db,
       "admin",
-      { action: "unlink-preview", twitchId: "1", value: "confirm" },
+      { action: "unlink-preview", twitchId: "1" },
       api(),
     );
     if (preview.kind !== "unlink-preview") throw new Error();
@@ -418,7 +439,7 @@ test("unlink requires a fresh confirmation, preserves Twitch metrics and rejects
       steamAdminAction(
         db,
         "admin",
-        { action: "unlink-preview", twitchId: "1", value: "confirm" },
+        { action: "unlink-preview", twitchId: "1" },
         api(),
       ),
     ).rejects.toThrow("紐付けされていません");
@@ -433,7 +454,7 @@ test("unlink confirmation cannot remove a replacement link", async () => {
     const unlink = await steamAdminAction(
       db,
       "admin",
-      { action: "unlink-preview", twitchId: "1", value: "confirm" },
+      { action: "unlink-preview", twitchId: "1" },
       api(),
     );
     const replacement = await steamAdminAction(
