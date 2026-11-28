@@ -42,6 +42,7 @@ test("only live unlinked streamers that are due are read, three per run, at full
         read.push(url);
         return url.includes("_b-") ? 144000001 : url.includes("_c-") ? null : Promise.reject(new Error("gone"));
       },
+      async () => {},
       now,
     );
     expect(read).toEqual(["b", "c", "a"].map((id) => thumbnail(id).replace("640x360", "1920x1080")));
@@ -69,16 +70,26 @@ test("reading the same match again counts up, a run that lost its lease writes n
   try {
     await db.insert(collector).values({ id: 1, runId: "run", leaseUntil: Date.now() + 120000 });
     await db.insert(streamers).values([live("a")]);
+    const requested: number[] = [];
     const again = async (runId: string) => {
       await db.update(streamers).set({ sightingDueAt: 0 });
-      await collectSightings(db, runId, async () => 144000001);
+      await collectSightings(db, runId, async () => 144000001, async (matchId) => {
+        requested.push(matchId);
+        throw new Error("deadlock-api is down");
+      });
     };
     await again("run");
+    // 1 回読めただけでは、読み間違いかもしれないので頼まない
+    expect(requested).toEqual([]);
     await again("run");
-    expect(await db.select().from(sightings)).toMatchObject([{ twitchId: "a", matchId: 144000001, reads: 2 }]);
+    await again("run");
+    expect(await db.select().from(sightings)).toMatchObject([{ twitchId: "a", matchId: 144000001, reads: 3 }]);
+    // 確かになった 2 回目に 1 度だけ頼む。頼むのに失敗しても、読んだ結果は残る
+    expect(requested).toEqual([144000001]);
     await db.update(collector).set({ runId: "other" });
     await again("run").catch(() => {});
-    expect((await db.select().from(sightings))[0].reads).toBe(2);
+    expect((await db.select().from(sightings))[0].reads).toBe(3);
+    expect(requested).toEqual([144000001]);
     expect((await db.select().from(streamers))[0].sightingDueAt).toBe(0);
     await resetMeasurements(db, ORIGINAL_MEASUREMENT_START);
     expect(await db.select().from(sightings)).toEqual([]);
@@ -99,7 +110,7 @@ test("when the next collection takes over, the rest of the streamers are left fo
       // a を読んでいる間に、次の収集が始まった
       await db.update(collector).set({ runId: "next" });
       return 144000001;
-    });
+    }, async () => {});
     expect(read.length).toBe(1);
     expect(await db.select().from(sightings)).toEqual([]);
     expect((await db.select().from(streamers)).map((row) => row.sightingDueAt)).toEqual([1, 2]);
