@@ -87,3 +87,23 @@ test("reading the same match again counts up, a run that lost its lease writes n
     sqlite.close();
   }
 });
+
+test("when the next collection takes over, the rest of the streamers are left for it", async () => {
+  const { db, sqlite } = await testDatabase();
+  const read: string[] = [];
+  try {
+    await db.insert(collector).values({ id: 1, runId: "run", leaseUntil: 0 });
+    await db.insert(streamers).values([live("a", { sightingDueAt: 1 }), live("b", { sightingDueAt: 2 })]);
+    await collectSightings(db, "run", async (url) => {
+      read.push(url);
+      // a を読んでいる間に、次の収集が始まった
+      await db.update(collector).set({ runId: "next" });
+      return 144000001;
+    });
+    expect(read.length).toBe(1);
+    expect(await db.select().from(sightings)).toEqual([]);
+    expect((await db.select().from(streamers)).map((row) => row.sightingDueAt)).toEqual([1, 2]);
+  } finally {
+    sqlite.close();
+  }
+});

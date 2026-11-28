@@ -134,7 +134,15 @@ export async function collect(env: CollectorEnv, scheduledAt: number, client?: T
 		stage = 'mark-ready';
 		await db
 			.update(collector)
-			.set({ state: 'ready', firstCollectedAt: sql`COALESCE(${collector.firstCollectedAt}, ${at})`, lastCollectedAt: at, error: null })
+			// 収集はここまで。ロックを手放して、このあとの補完と読み取りが長引いても、次の分の収集を待たせない。
+			// 持ち主の印（runId）は残すので、次の収集が始まるまでは、このあとの書き込みが通る
+			.set({
+				state: 'ready',
+				firstCollectedAt: sql`COALESCE(${collector.firstCollectedAt}, ${at})`,
+				lastCollectedAt: at,
+				error: null,
+				leaseUntil: 0,
+			})
 			.where(ownRun);
 		console.info('collector.collected', {
 			runId, scheduledAt, collectedAt: at, liveCount: snapshot.size,
