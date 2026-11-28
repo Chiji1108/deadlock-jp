@@ -50,7 +50,17 @@ export function matchIdReader(apiKey: string): ReadMatchId {
 /** 保存しているサムネイルは一覧用の 640x360。マッチ ID の文字は小さいので、1080p で読む */
 const fullSize = (thumbnailUrl: string) => thumbnailUrl.replace('-640x360.', '-1920x1080.');
 
-export async function collectSightings(db: Database, runId: string, read: ReadMatchId, now = Date.now()) {
+/**
+ * `request` は、確かになった試合を deadlock-api に 1 回だけ問い合わせる。未取り込みの試合は、問い合わせると
+ * 取り込みの順番待ちに入る（数時間かかる）ので、管理者が候補を見に来るより先に頼んでおく
+ */
+export async function collectSightings(
+	db: Database,
+	runId: string,
+	read: ReadMatchId,
+	request: (matchId: number) => Promise<unknown>,
+	now = Date.now(),
+) {
 	for (const row of await dueForSighting(db, now, PER_RUN)) {
 		if (!(await ownsRun(db, runId))) break;
 		const startedAt = Date.now();
@@ -69,6 +79,18 @@ export async function collectSightings(db: Database, runId: string, read: ReadMa
 			});
 		}
 		const at = Date.now();
-		await saveSighting(db, runId, row.twitchId, matchId, at + (matchId === null && !failed ? NEXT_READ_HIDDEN_MS : NEXT_READ_MS), at);
+		const confirmed = await saveSighting(
+			db,
+			runId,
+			row.twitchId,
+			matchId,
+			at + (matchId === null && !failed ? NEXT_READ_HIDDEN_MS : NEXT_READ_MS),
+			at,
+		);
+		if (confirmed)
+			await request(matchId!).catch((error) =>
+				// 頼めなくても、管理者が候補を出すときにもう一度問い合わせる
+				console.warn('collector.sightings.request-failed', { runId, twitchId: row.twitchId, matchId, error: errorDetails(error) }),
+			);
 	}
 }

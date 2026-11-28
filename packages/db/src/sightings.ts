@@ -52,7 +52,8 @@ export function dueForSighting(db: Database, now: number, limit: number) {
 
 /**
  * 読んだ結果を残し、次に読む時刻を決める。読めた試合は回数を 1 つ増やす（`matchId` が null なら時刻だけ）。
- * 実行の持ち主でなくなっていたら、どちらも書かない
+ * 実行の持ち主でなくなっていたら、どちらも書かない。
+ * この読みで試合が確かになったとき（ちょうど `CONFIRMED_READS` 回目）だけ true を返す
  */
 export async function saveSighting(
   db: Database,
@@ -70,8 +71,11 @@ export async function saveSighting(
     .update(streamers)
     .set({ sightingDueAt: nextReadAt })
     .where(and(eq(streamers.twitchId, twitchId), exists(ownRun)));
-  if (matchId === null) return void (await next);
-  await db.batch([
+  if (matchId === null) {
+    await next;
+    return false;
+  }
+  const [saved] = await db.batch([
     db
       .insert(sightings)
       .select(
@@ -88,9 +92,11 @@ export async function saveSighting(
       .onConflictDoUpdate({
         target: [sightings.twitchId, sightings.matchId],
         set: { reads: sql`${sightings.reads} + 1`, lastSeenAt: at },
-      }),
+      })
+      .returning({ reads: sightings.reads }),
     next,
   ]);
+  return saved.at(0)?.reads === CONFIRMED_READS;
 }
 
 /** その人の配信から読めた確かな試合を、新しい順に */

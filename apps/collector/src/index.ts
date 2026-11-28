@@ -1,6 +1,7 @@
 import { and, collector, createDb, eq, inArray, sql, streamers } from 'db';
 import type { StreamerRecord } from 'db';
 import { acquireRun, applyObservation, renewRun } from 'db/ingestion';
+import { createDeadlockApi } from 'deadlock';
 import { TwitchClient } from './twitch';
 import { refreshEnrichment } from './enrichment';
 import { collectSightings, matchIdReader } from './sightings';
@@ -165,7 +166,8 @@ export async function collect(env: CollectorEnv, scheduledAt: number, client?: T
 			const sightingsStartedAt = Date.now();
 			stage = 'sightings';
 			try {
-				await collectSightings(db, runId, matchIdReader(env.ANTHROPIC_API_KEY));
+				const deadlock = createDeadlockApi(env.DEADLOCK_API_KEY);
+				await collectSightings(db, runId, matchIdReader(env.ANTHROPIC_API_KEY), (matchId) => deadlock.matches([matchId]));
 			} catch (error) {
 				console.error('collector.sightings.failed', {
 					runId,
