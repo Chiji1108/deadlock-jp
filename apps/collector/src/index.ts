@@ -1,10 +1,10 @@
 import { and, collector, createDb, eq, inArray, sql, streamers } from 'db';
 import type { StreamerRecord } from 'db';
 import { acquireRun, applyObservation, renewRun } from 'db/ingestion';
-import { createDeadlockApi } from 'deadlock';
+import { createDeadlockClient } from 'deadlock';
 import { TwitchClient } from './twitch';
 import { refreshEnrichment } from './enrichment';
-import { collectSightings, matchIdReader } from './sightings';
+import { collectSightings, linkSightings, matchIdReader } from './sightings';
 import { errorDetails } from './logging';
 export interface CollectorEnv {
 	DB: D1Database;
@@ -166,8 +166,11 @@ export async function collect(env: CollectorEnv, scheduledAt: number, client?: T
 			const sightingsStartedAt = Date.now();
 			stage = 'sightings';
 			try {
-				const deadlock = createDeadlockApi(env.DEADLOCK_API_KEY);
-				await collectSightings(db, runId, matchIdReader(env.ANTHROPIC_API_KEY), (matchId) => deadlock.matches([matchId]));
+				// 取り込みには 1 時間ほどかかる。毎分問い合わせても変わらないので、10 分に 1 回にする。
+				// 読み取りは長引くことがあるので、その前に済ませる（次の収集が始まると、書き込みが通らなくなる）
+				if (Math.floor(scheduledAt / 60_000) % 10 === 0)
+					await linkSightings(db, runId, createDeadlockClient(env.DEADLOCK_API_KEY).matches);
+				await collectSightings(db, runId, matchIdReader(env.ANTHROPIC_API_KEY));
 			} catch (error) {
 				console.error('collector.sightings.failed', {
 					runId,

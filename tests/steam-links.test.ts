@@ -13,8 +13,8 @@ import { steamAdminAction } from "../apps/web/src/server/steam-admin";
 import {
   parseSteamInput,
   steamApi,
-  matchesPlayers,
 } from "../apps/web/src/server/steam-api";
+import { parseMatches } from "../packages/deadlock/src/model";
 import { saveEnrichment } from "../apps/collector/src/enrichment";
 
 const profile = (id: number) => ({
@@ -103,9 +103,9 @@ test("numeric Steam formats resolve precisely and vanity/foreign URLs are reject
     "https://steamcommunity.com@evil.example/profiles/76561197960265783",
   ])
     expect(() => parseSteamInput(value)).toThrow();
-  expect(() => matchesPlayers({ match_id: 123, players: [] })).toThrow();
-  expect(() => matchesPlayers([{ match_id: 123 }])).toThrow();
-  expect(matchesPlayers([{ match_id: 999, players: [] }]).has(123)).toBe(false);
+  expect(() => parseMatches({ match_id: 123, players: [] })).toThrow();
+  expect(() => parseMatches([{ match_id: 123 }])).toThrow();
+  expect(parseMatches([{ match_id: 999, players: [] }]).has(123)).toBe(false);
 });
 test("a match that is not ingested yet asks to wait instead of failing", async () => {
   const { db, sqlite } = await setup();
@@ -127,30 +127,10 @@ test("a match that is not ingested yet asks to wait instead of failing", async (
 });
 test("matches read from the stream suggest the accounts that appear in more than one of them", async () => {
   const { db, sqlite } = await setup();
-  // 55 は全部、99 は 2 試合、ほかは 1 試合ずつ。205 は未取り込み、204 は 1 回しか読めていない
-  const lineups: Record<number, number[]> = {
-    201: [55, 99, 301],
-    202: [55, 99, 302],
-    203: [55, 303],
-    204: [777, 55],
-  };
   const asked: string[] = [];
   const stream = steamApi(undefined, async (input) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
-    if (url.pathname.endsWith("/metadata")) {
-      asked.push(url.searchParams.get("match_ids")!);
-      return Response.json(
-        url.searchParams
-          .get("match_ids")!
-          .split(",")
-          .map(Number)
-          .filter((id) => lineups[id])
-          .map((id) => ({
-            match_id: id,
-            players: lineups[id].map((account_id) => ({ account_id, hero_id: 1 })),
-          })),
-      );
-    }
+    asked.push(url.pathname);
     return Response.json(
       url.searchParams
         .get("account_ids")!
@@ -163,16 +143,18 @@ test("matches read from the stream suggest the accounts that appear in more than
   try {
     expect(await suggest()).toMatchObject({ candidates: [], note: expect.stringContaining("まだ読み取れていません") });
     expect(asked).toEqual([]);
+    // 55 は全部、99 は 2 試合、ほかは 1 試合ずつ。205 は未取り込み、204 は 1 回しか読めていない
     await db.insert(sightings).values([
-      { twitchId: "1", matchId: 201, reads: 3, lastSeenAt: 5 },
-      { twitchId: "1", matchId: 202, reads: 2, lastSeenAt: 4 },
-      { twitchId: "1", matchId: 203, reads: 2, lastSeenAt: 3 },
-      { twitchId: "1", matchId: 204, reads: 1, lastSeenAt: 2 },
+      { twitchId: "1", matchId: 201, reads: 3, lastSeenAt: 5, players: [55, 99, 301] },
+      { twitchId: "1", matchId: 202, reads: 2, lastSeenAt: 4, players: [55, 99, 302] },
+      { twitchId: "1", matchId: 203, reads: 2, lastSeenAt: 3, players: [55, 303] },
+      { twitchId: "1", matchId: 204, reads: 1, lastSeenAt: 2, players: [777, 55] },
       { twitchId: "1", matchId: 205, reads: 2, lastSeenAt: 1 },
-      { twitchId: "2", matchId: 206, reads: 9, lastSeenAt: 9 },
+      { twitchId: "2", matchId: 206, reads: 9, lastSeenAt: 9, players: [777, 301] },
     ]);
     const result = await suggest();
-    expect(asked).toEqual(["201,202,203,205"]);
+    // 試合は collector が引いてあるので、ここで問い合わせるのはプロフィールだけ
+    expect(asked).toEqual(["/v1/players/steam"]);
     expect(result).toMatchObject({
       kind: "candidates",
       note: expect.stringContaining("4試合のうち、3試合"),

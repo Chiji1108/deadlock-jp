@@ -1,7 +1,10 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { Database } from 'db';
 import { ownsRun } from 'db/ingestion';
-import { dueForSighting, saveSighting } from 'db/sightings';
+import { dueForSighting, linkable, saveMatchPlayers, saveSighting, unresolvedMatches } from 'db/sightings';
+import { saveSightedLink } from 'db/steam-links';
+import type { Result } from 'deadlock';
+import type { MatchPlayer } from 'deadlock/model';
 import { errorDetails } from './logging';
 
 /** サムネイルからマッチ ID を読む。読めなければ null */
@@ -50,17 +53,7 @@ export function matchIdReader(apiKey: string): ReadMatchId {
 /** 保存しているサムネイルは一覧用の 640x360。マッチ ID の文字は小さいので、1080p で読む */
 const fullSize = (thumbnailUrl: string) => thumbnailUrl.replace('-640x360.', '-1920x1080.');
 
-/**
- * `request` は、確かになった試合を deadlock-api に 1 回だけ問い合わせる。未取り込みの試合は、問い合わせると
- * 取り込みの順番待ちに入る（数時間かかる）ので、管理者が候補を見に来るより先に頼んでおく
- */
-export async function collectSightings(
-	db: Database,
-	runId: string,
-	read: ReadMatchId,
-	request: (matchId: number) => Promise<unknown>,
-	now = Date.now(),
-) {
+export async function collectSightings(db: Database, runId: string, read: ReadMatchId, now = Date.now()) {
 	for (const row of await dueForSighting(db, now, PER_RUN)) {
 		if (!(await ownsRun(db, runId))) break;
 		const startedAt = Date.now();
@@ -79,18 +72,36 @@ export async function collectSightings(
 			});
 		}
 		const at = Date.now();
-		const confirmed = await saveSighting(
-			db,
-			runId,
-			row.twitchId,
-			matchId,
-			at + (matchId === null && !failed ? NEXT_READ_HIDDEN_MS : NEXT_READ_MS),
-			at,
-		);
-		if (confirmed)
-			await request(matchId!).catch((error) =>
-				// 頼めなくても、管理者が候補を出すときにもう一度問い合わせる
-				console.warn('collector.sightings.request-failed', { runId, twitchId: row.twitchId, matchId, error: errorDetails(error) }),
-			);
+		await saveSighting(db, runId, row.twitchId, matchId, at + (matchId === null && !failed ? NEXT_READ_HIDDEN_MS : NEXT_READ_MS), at);
 	}
+}
+
+/**
+ * 確かになった試合の選手を deadlock-api から引き、紐付け先が 1 人に決まった配信者を紐付ける。
+ * 未取り込みの試合は、問い合わせると取り込みの順番待ちに入り、1 時間ほどで引けるようになる
+ */
+export async function linkSightings(
+	db: Database,
+	runId: string,
+	matches: (ids: number[]) => Promise<Result<Map<number, MatchPlayer[]>>>,
+	now = Date.now(),
+) {
+	const unresolved = await unresolvedMatches(db, now);
+	if (unresolved.length) {
+		const result = await matches(unresolved);
+		if (result.kind === 'error') console.warn('collector.sightings.matches-failed', { runId, count: unresolved.length, error: result.error });
+		if (result.kind === 'ok')
+			for (const [matchId, players] of result.value)
+				// 選手のいない応答は、わかったことにしない。残すと、全部の試合に出ている人がいなくなって、その配信者を決められなくなる
+				if (players.length)
+					await saveMatchPlayers(
+						db,
+						runId,
+						matchId,
+						players.map((p) => p.accountId),
+					);
+	}
+	for (const { twitchId, accountId, matches: count } of await linkable(db))
+		if (await saveSightedLink(db, runId, twitchId, accountId))
+			console.info('collector.sightings.linked', { runId, twitchId, accountId, matches: count });
 }
