@@ -92,12 +92,14 @@ export async function linkSightings(
 		if (result.kind === 'error') console.warn('collector.sightings.matches-failed', { runId, count: unresolved.length, error: result.error });
 		if (result.kind === 'ok')
 			for (const [matchId, players] of result.value)
-				await saveMatchPlayers(
-					db,
-					runId,
-					matchId,
-					players.map((p) => p.accountId),
-				);
+				// 選手のいない応答は、わかったことにしない。残すと、全部の試合に出ている人がいなくなって、その配信者を決められなくなる
+				if (players.length)
+					await saveMatchPlayers(
+						db,
+						runId,
+						matchId,
+						players.map((p) => p.accountId),
+					);
 	}
 	for (const { twitchId, accountId, matches: count } of await linkable(db))
 		if (await saveSightedLink(db, runId, twitchId, accountId))
