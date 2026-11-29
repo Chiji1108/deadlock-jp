@@ -99,6 +99,18 @@ test("only live linked streamers consume the five slots; offline data survives a
       .where(eq(streamers.twitchId, "offline"));
     await refreshEnrichment(db, "run");
     expect(calls).toHaveLength(0);
+    // 紐付けたばかりで戦績をまだ取れていない人は、配信外でも 1 度取る。取れたら、次は配信するまで取らない
+    await db.insert(streamers).values([
+      { twitchId: "just-linked", firstSeenAt: 1, steamAccountId: 30 },
+      { twitchId: "private", firstSeenAt: 1, steamAccountId: 31, enrichmentError: "Unavailable" },
+    ]);
+    await refreshEnrichment(db, "run");
+    expect(calls.filter((p) => p.endsWith("/rank"))).toEqual(["/v1/players/30/rank"]);
+    expect(await read("just-linked")).toMatchObject({ rankTier: 4, historyUpdatedAt: expect.any(Number) });
+    calls.length = 0;
+    await db.update(streamers).set({ enrichmentDueAt: 0 }).where(eq(streamers.twitchId, "just-linked"));
+    await refreshEnrichment(db, "run");
+    expect(calls).toHaveLength(0);
     // No API requests (even hero assets) when only offline identities are due.
     await db.update(streamers).set({ isLive: false, enrichmentDueAt: 0 });
     await db.delete(cache);
