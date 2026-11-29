@@ -159,29 +159,22 @@ export async function sightingCandidates(db: Database, twitchId: string) {
 
 /**
  * 紐付け先を自動で決めてよい人と、そのアカウント。選手がわかった試合が `LINK_MATCHES` 以上あり、その全部に出ている
- * アカウントが（ほかの配信者に紐付け済みの人を除いて）1 人だけのとき。いつも組んでいる人がいて 2 人残るなら、決めない。
+ * アカウントが 1 人だけのとき。いつも組んでいる人がいて 2 人残るなら、決めない。
  * 管理者が一度でも紐付けや解除をした人は、管理者の判断を上書きしないよう、対象にしない
  */
 export async function linkable(db: Database) {
-  const [rows, linked] = await Promise.all([
-    db
-      .select({ twitchId: sightings.twitchId, players: sightings.players })
-      .from(sightings)
-      .innerJoin(streamers, eq(streamers.twitchId, sightings.twitchId))
-      .where(
-        and(
-          gte(sightings.reads, CONFIRMED_READS),
-          isNotNull(sightings.players),
-          isNull(streamers.steamAccountId),
-          eq(streamers.steamLinkVersion, 0),
-        ),
+  const rows = await db
+    .select({ twitchId: sightings.twitchId, players: sightings.players })
+    .from(sightings)
+    .innerJoin(streamers, eq(streamers.twitchId, sightings.twitchId))
+    .where(
+      and(
+        gte(sightings.reads, CONFIRMED_READS),
+        isNotNull(sightings.players),
+        isNull(streamers.steamAccountId),
+        eq(streamers.steamLinkVersion, 0),
       ),
-    db
-      .select({ accountId: streamers.steamAccountId })
-      .from(streamers)
-      .where(isNotNull(streamers.steamAccountId)),
-  ]);
-  const taken = new Set(linked.map((row) => row.accountId));
+    );
   const lineups = new Map<string, number[][]>();
   for (const row of rows)
     lineups.set(row.twitchId, [
@@ -191,7 +184,7 @@ export async function linkable(db: Database) {
   return [...lineups].flatMap(([twitchId, matches]) => {
     if (matches.length < LINK_MATCHES) return [];
     const always = appearances(matches).filter(
-      (row) => row.matches === matches.length && !taken.has(row.accountId),
+      (row) => row.matches === matches.length,
     );
     return always.length === 1
       ? [{ twitchId, accountId: always[0].accountId, matches: matches.length }]

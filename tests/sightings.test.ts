@@ -112,7 +112,7 @@ test("when the next collection takes over, the rest of the streamers are left fo
 test("players of confirmed matches are fetched, and a streamer is linked once one account is in all of three matches", async () => {
   const { db, sqlite } = await testDatabase();
   const now = 100_000_000;
-  // 55 は solo の全試合に出ている。duo は 66 と 67 がいつも一緒。partner の相方 10 は紐付け済み
+  // 55 は solo の全試合に出ている。duo は 66 と 67 がいつも一緒。partner の相方 10 は紐付け済みだが、それでも 2 人いるので決めない
   const lineups: Record<number, number[]> = {
     1: [55, 301], 2: [55, 302], 3: [55, 303],
     11: [66, 67], 12: [66, 67], 13: [66, 67, 304],
@@ -163,7 +163,7 @@ test("players of confirmed matches are fetched, and a streamer is linked once on
     expect(asked[1].toSorted((a, b) => a - b)).toEqual([1, 2, 3, 6, 11, 12, 13, 21, 22, 23, 31, 32, 41, 42, 43]);
     const linked = async () =>
       Object.fromEntries((await db.select().from(streamers)).map((row) => [row.twitchId, row.steamAccountId]));
-    expect(await linked()).toEqual({ solo: 55, duo: null, partner: 77, friend: 10, two: null, unlinked: null, unread: null });
+    expect(await linked()).toEqual({ solo: 55, duo: null, partner: null, friend: 10, two: null, unlinked: null, unread: null });
     expect(await db.select().from(streamers).where(eq(streamers.twitchId, "solo"))).toMatchObject([
       { steamLinkVersion: 1, enrichmentDueAt: 0, rankTier: null },
     ]);
