@@ -10,6 +10,7 @@ import {
   isNull,
   lt,
   lte,
+  or,
   sql,
 } from "drizzle-orm";
 import type { Database } from "./index";
@@ -40,7 +41,16 @@ export function dueForSighting(db: Database, now: number, limit: number) {
   const enough = db
     .select({ count: sql<number>`count(*)` })
     .from(sightings)
-    .where(confirmed(streamers.twitchId));
+    // 選手がわからないまま問い合わせをやめた試合は、数に入れない。入れると、紐付け先が決まらないまま読むのも止まる
+    .where(
+      and(
+        confirmed(streamers.twitchId),
+        or(
+          isNotNull(sightings.players),
+          gt(sightings.lastSeenAt, now - RESOLVE_WINDOW_MS),
+        ),
+      ),
+    );
   return db
     .select({
       twitchId: streamers.twitchId,

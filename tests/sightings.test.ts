@@ -4,6 +4,7 @@ import { collector, eq, sightings, streamers } from "../packages/db/src/index";
 import { resetMeasurements } from "../packages/db/src/reset";
 import { ORIGINAL_MEASUREMENT_START } from "../packages/db/src/time";
 import { collectSightings, linkSightings } from "../apps/collector/src/sightings";
+import { dueForSighting } from "../packages/db/src/sightings";
 
 const thumbnail = (id: string) =>
   `https://static-cdn.jtvnw.net/previews-ttv/live_user_${id}-640x360.jpg`;
@@ -27,14 +28,27 @@ test("only live unlinked streamers that are due are read, three per run, at full
       live("waiting", { sightingDueAt: now + 1 }),
       live("no-thumbnail", { thumbnailUrl: null }),
       live("enough"),
+      live("stale", { sightingDueAt: 5 }),
       live("a", { sightingDueAt: 3 }),
       live("b", { sightingDueAt: 1 }),
       live("c", { sightingDueAt: 2 }),
       live("d", { sightingDueAt: 4 }),
     ]);
     await db.insert(sightings).values(
-      Array.from({ length: 6 }, (_, i) => ({ twitchId: "enough", matchId: 100 + i, reads: 2, lastSeenAt: 1 })),
+      // enough は選手がわかった試合が 6 つ。stale の 6 つは、選手がわからないまま 1 日たったので数えない
+      ["enough", "stale"].flatMap((twitchId) =>
+        Array.from({ length: 6 }, (_, i) => ({
+          twitchId,
+          matchId: 100 + i,
+          reads: 2,
+          lastSeenAt: 1,
+          players: twitchId === "enough" ? [1] : null,
+        })),
+      ),
     );
+    expect((await dueForSighting(db, 86_400_000 + 5, 9)).map((row) => row.twitchId)).toContain("stale");
+    expect((await dueForSighting(db, 86_400_000 + 5, 9)).map((row) => row.twitchId)).not.toContain("enough");
+    await db.update(sightings).set({ lastSeenAt: now }).where(eq(sightings.twitchId, "stale"));
     await collectSightings(
       db,
       "run",
