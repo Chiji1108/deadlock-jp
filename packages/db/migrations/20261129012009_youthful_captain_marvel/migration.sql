@@ -1,0 +1,1 @@
+ALTER TABLE `match_sightings` ADD `players` text;

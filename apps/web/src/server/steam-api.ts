@@ -1,6 +1,6 @@
 import { SteamLinkError } from 'db/steam-links'
 import { blockedByCloudflare, createDeadlockApi } from 'deadlock'
-import { parseHeroes, parseRank } from 'deadlock/model'
+import { parseHeroes, parseMatches, parseRank } from 'deadlock/model'
 
 export const steamProfileUrl = (id: number) =>
   `https://steamcommunity.com/profiles/${BigInt(id) + 76561197960265728n}`
@@ -77,44 +77,6 @@ export function profiles(value: unknown) {
     ]
   })
 }
-/** 取り込み済みの試合ごとの選手。応答にない試合は、まだ取り込まれていない */
-export function matchesPlayers(value: unknown) {
-  if (!Array.isArray(value) || value.length > 64)
-    throw new SteamLinkError('試合データを確認できませんでした。')
-  return new Map(
-    value.map((raw) => {
-      const info = object(raw)
-      if (
-        typeof info.match_id !== 'number' ||
-        !Array.isArray(info.players) ||
-        info.players.length > 64
-      )
-        throw new SteamLinkError('試合データを確認できませんでした。')
-      const seen = new Set<number>()
-      return [
-        info.match_id,
-        info.players.flatMap((player) => {
-          const p = object(player)
-          if (
-            typeof p.account_id !== 'number' ||
-            !Number.isInteger(p.account_id) ||
-            p.account_id <= 0 ||
-            p.account_id > 4294967295 ||
-            seen.has(p.account_id)
-          )
-            return []
-          seen.add(p.account_id)
-          return [
-            {
-              accountId: p.account_id,
-              heroId: typeof p.hero_id === 'number' ? p.hero_id : null,
-            },
-          ]
-        }),
-      ] as const
-    }),
-  )
-}
 export function steamApi(apiKey?: string, request: typeof fetch = fetch) {
   const client = createDeadlockApi(apiKey, request, 15_000)
   async function read<T>(
@@ -155,7 +117,7 @@ export function steamApi(apiKey?: string, request: typeof fetch = fetch) {
       return value === null ? null : parseRank(value)
     },
     matches: async (ids: number[]) =>
-      matchesPlayers((await read(client.matches(ids), [404])) ?? []),
+      parseMatches((await read(client.matches(ids), [404])) ?? []),
     heroes: async () => parseHeroes(await read(client.heroes())),
   }
 }

@@ -135,7 +135,8 @@ export const sessions = sqliteTable(
   },
   (t) => [index("sessions_recent").on(t.twitchId, desc(t.startedAt), t.id)],
 );
-// 配信のサムネイルから読めたマッチ ID。Steam 未紐付けの配信者の候補を出すために、試合ごとに読めた回数を持つ
+// 配信のサムネイルから読めたマッチ ID。Steam 未紐付けの配信者の紐付け先を決めるために、試合ごとに読めた回数と、
+// その試合に出ていた選手（deadlock-api に取り込まれるまでは null）を持つ
 export const sightings = sqliteTable(
   "match_sightings",
   {
@@ -145,6 +146,7 @@ export const sightings = sqliteTable(
     matchId: integer("match_id").notNull(),
     reads: integer().notNull().default(1),
     lastSeenAt: integer("last_seen_at").notNull(),
+    players: text({ mode: "json" }).$type<number[]>(),
   },
   (t) => [primaryKey({ columns: [t.twitchId, t.matchId] })],
 );

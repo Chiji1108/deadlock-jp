@@ -1,6 +1,6 @@
 import { createDeadlockApi } from './api-client';
 export { createDeadlockApi } from './api-client';
-import { parseHeroes, parseHistory, parseMatchTime, parseRank } from './model';
+import { parseHeroes, parseHistory, parseMatches, parseMatchTime, parseRank } from './model';
 import type { HeroAsset } from './model';
 
 /**
@@ -49,5 +49,7 @@ export function createDeadlockClient(apiKey?: string, request: typeof fetch = fe
 				() => client.matchTime(accountId),
 				(value) => parseMatchTime(value, accountId),
 			),
+		/** 1 件も取り込まれていなければ unavailable */
+		matches: (ids: number[]) => fetchValue(() => client.matches(ids), parseMatches),
 	};
 }

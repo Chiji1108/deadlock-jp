@@ -1,6 +1,6 @@
 import { and, eq, exists, gt, isNull, lt, sql } from "drizzle-orm";
 import type { Database } from "./index";
-import { cache, streamers } from "./schema";
+import { cache, collector, streamers } from "./schema";
 import type { Rank } from "./types";
 export class SteamLinkError extends Error {}
 
@@ -17,6 +17,16 @@ export interface SteamLinkPreview {
   rank: Rank;
 }
 const prefix = "steam-link-preview:";
+/** 紐付け先が変わったら、前のアカウントの戦績を消して、すぐ取り直させる */
+const refetch = {
+  recentMatches: [],
+  historyUpdatedAt: null,
+  matchTimeSeconds: null,
+  matchTimeUpdatedAt: null,
+  enrichmentDueAt: 0,
+  enrichmentFailures: 0,
+  enrichmentError: null,
+};
 export async function storeLinkPreview(
   db: Database,
   preview: SteamLinkPreview,
@@ -86,13 +96,7 @@ export async function saveSteamLink(
           rankSubrank: value.rank.subrank,
           rankUnavailable: value.rank.unavailable,
           rankUpdatedAt: value.rank.updatedAt,
-          recentMatches: [],
-          historyUpdatedAt: null,
-          matchTimeSeconds: null,
-          matchTimeUpdatedAt: null,
-          enrichmentDueAt: 0,
-          enrichmentFailures: 0,
-          enrichmentError: null,
+          ...refetch,
         })
         .where(
           and(
@@ -123,4 +127,43 @@ export async function saveSteamLink(
     throw error;
   }
   return { twitchId: value.twitchId };
+}
+
+/**
+ * collector が配信から決めた紐付け先を保存する。まだ誰も紐付けや解除をしていない人だけ（`linkable` と同じ条件を、
+ * 書く瞬間にもう一度確かめる）。そのアカウントがほかの配信者に付いていたら書かない。ランクは次の補完で取る。
+ * 保存できたら true
+ */
+export async function saveSightedLink(
+  db: Database,
+  runId: string,
+  twitchId: string,
+  accountId: number,
+) {
+  const ownRun = db
+    .select({ id: collector.id })
+    .from(collector)
+    .where(and(eq(collector.id, 1), eq(collector.runId, runId)));
+  const saved = await db
+    .update(streamers)
+    .set({
+      steamAccountId: accountId,
+      steamLinkVersion: sql`${streamers.steamLinkVersion} + 1`,
+      rankTier: null,
+      rankSubrank: null,
+      rankUnavailable: false,
+      rankUpdatedAt: null,
+      ...refetch,
+    })
+    .where(
+      and(
+        eq(streamers.twitchId, twitchId),
+        isNull(streamers.steamAccountId),
+        eq(streamers.steamLinkVersion, 0),
+        sql`NOT EXISTS (SELECT 1 FROM streamers AS other WHERE other.steam_account_id = ${accountId})`,
+        exists(ownRun),
+      ),
+    )
+    .returning({ id: streamers.twitchId });
+  return saved.length > 0;
 }

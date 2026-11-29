@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNotNull, sql, streamers } from 'db'
 import type { Database } from 'db'
 import { rateLimit } from 'db/auth-schema'
-import { confirmedMatches } from 'db/sightings'
+import { sightingCandidates } from 'db/sightings'
 import { saveSteamLink, storeLinkPreview, SteamLinkError } from 'db/steam-links'
 import type { createAuth } from '@/lib/auth/config'
 import { parseSteamInput, steamApi } from './steam-api'
@@ -156,43 +156,36 @@ export async function steamAdminAction(
     })
   }
   if (input.action === 'suggest') {
-    // 配信のサムネイルから読めた試合（collector がためる）を引き、複数の試合に出ている人を候補にする。
-    // 同じ試合に居合わせただけの人は 1 試合にしか出ないので、残るのは本人と、いつも組んでいる人
-    const seen = await confirmedMatches(db, target.twitchId)
-    if (!seen.length)
+    // 配信のサムネイルから読めた試合と、その選手は collector がためている
+    const { seen, resolved, accounts } = await sightingCandidates(
+      db,
+      target.twitchId,
+    )
+    if (!seen)
       return {
         kind: 'candidates' as const,
         candidates: [],
         note: '配信画面からマッチIDをまだ読み取れていません。マッチIDを隠している配信では読み取れません。',
       }
-    const matches = await api.matches(seen)
-    const appearances = new Map<number, number>()
-    for (const players of matches.values())
-      for (const p of players)
-        appearances.set(p.accountId, (appearances.get(p.accountId) ?? 0) + 1)
-    const repeated = [...appearances]
-      .filter(([, count]) => count >= 2)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5)
-    const profiles = repeated.length
-      ? await api.profiles(repeated.map(([accountId]) => accountId))
+    const profiles = accounts.length
+      ? await api.profiles(accounts.map((row) => row.accountId))
       : []
     return {
       kind: 'candidates' as const,
       candidates: await annotate(
-        repeated.map(([accountId, count]) => {
+        accounts.map(({ accountId, matches }) => {
           const profile = profiles.find((row) => row.accountId === accountId)
           return {
             accountId,
             name: profile?.name ?? `Steam ID: ${accountId}`,
             avatar: profile?.avatar ?? null,
-            seenIn: `${matches.size}試合中${count}試合に出場`,
+            seenIn: `${resolved}試合中${matches}試合に出場`,
           }
         }),
       ),
       note:
-        `配信画面から読み取った${seen.length}試合のうち、${matches.size}試合がDeadlock APIに取り込み済みです。` +
-        (repeated.length
+        `配信画面から読み取った${seen}試合のうち、${resolved}試合がDeadlock APIに取り込み済みです。` +
+        (accounts.length
           ? ''
           : '2試合以上に出ているアカウントがまだありません。'),
     }

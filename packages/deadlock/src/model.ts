@@ -107,3 +107,29 @@ export function parseRank(value: unknown): { tier: number; subrank: number } {
 		throw new Error('Invalid rank response');
 	return { tier, subrank };
 }
+
+export interface MatchPlayer {
+	accountId: number;
+	heroId: number | null;
+}
+/** 取り込み済みの試合ごとの選手。応答にない試合は、まだ取り込まれていない。上流の OpenAPI に応答の型がないので、ここで確かめる */
+export function parseMatches(value: unknown): Map<number, MatchPlayer[]> {
+	if (!Array.isArray(value) || value.length > 64) throw new Error('invalid_response');
+	return new Map(
+		value.map((raw) => {
+			const info = object(raw);
+			if (!Array.isArray(info.players) || info.players.length > 64) throw new Error('invalid_response');
+			const seen = new Set<number>();
+			return [
+				integer(info.match_id),
+				info.players.flatMap((player) => {
+					const p = object(player);
+					const id = p.account_id;
+					if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0 || id > 4294967295 || seen.has(id)) return [];
+					seen.add(id);
+					return [{ accountId: id, heroId: typeof p.hero_id === 'number' ? p.hero_id : null }];
+				}),
+			] as const;
+		}),
+	);
+}
