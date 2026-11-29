@@ -1,4 +1,4 @@
-import { and, asc, cache, collector, eq, exists, isNotNull, isNull, lte, or, sql, streamers } from 'db';
+import { and, asc, cache, collector, eq, exists, gt, isNotNull, isNull, lte, or, sql, streamers } from 'db';
 import type { Database, StreamerRecord } from 'db';
 import { ownsRun } from 'db/ingestion';
 import type { parseHistory, parseRank } from 'deadlock/model';
@@ -43,8 +43,8 @@ export async function refreshEnrichment(db: Database, runId: string, apiKey?: st
 		.from(streamers)
 		// Twitch collection has already updated isLive for this run. Offline
 		// identities retain their last enrichment and become eligible on resuming.
-		// 例外は、紐付けてから戦績をまだ一度も取れていない人。配信が終わったあとに紐付くことが多く（自動の紐付けは
-		// 試合の取り込みを待つ）、次の配信までランクも戦績も空で載ってしまうので、配信外でも取れるまで取る
+		// 例外は、紐付けてからまだ取りに行っていない人と、失敗が残っている人。配信が終わったあとに紐付くことが多く
+		// （自動の紐付けは試合の取り込みを待つ）、次の配信までランクも戦績も空で載ってしまうので、配信外でも取れるまで取る
 		.where(
 			and(
 				isNotNull(streamers.steamAccountId),
@@ -53,8 +53,7 @@ export async function refreshEnrichment(db: Database, runId: string, apiKey?: st
 					eq(streamers.isLive, true),
 					and(
 						isNotNull(streamers.firstSeenAt),
-						isNull(streamers.historyUpdatedAt),
-						sql`${streamers.enrichmentError} IS NOT 'Unavailable'`,
+						or(gt(streamers.enrichmentFailures, 0), and(isNull(streamers.historyUpdatedAt), isNull(streamers.enrichmentError))),
 					),
 				),
 			),
